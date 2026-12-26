@@ -299,6 +299,7 @@ impl Surface for NativeSurface {
             next_acquire_index: 0,
             present_semaphores,
             next_present_time: None,
+            next_present_rects: None,
         }))
     }
 
@@ -365,6 +366,9 @@ pub(crate) struct NativeSwapchain {
     /// This must only be set if [`wgt::Features::VULKAN_GOOGLE_DISPLAY_TIMING`] is enabled, and
     /// so the VK_GOOGLE_display_timing extension is present.
     next_present_time: Option<vk::PresentTimeGOOGLE>,
+
+    /// Partial surface damage rectangles sent via `VK_KHR_incremental_present` on the next present.
+    next_present_rects: Option<Vec<vk::RectLayerKHR>>,
 }
 
 impl Drop for NativeSwapchain {
@@ -610,6 +614,26 @@ impl Swapchain for NativeSwapchain {
             vk_info
         };
 
+        let next_rects = self.next_present_rects.take();
+        let present_regions_list;
+        let mut present_regions;
+        let vk_info = if let Some(ref rects) = next_rects {
+            if !rects.is_empty()
+                && self
+                    .device
+                    .enabled_extensions
+                    .contains(&khr::incremental_present::NAME)
+            {
+                present_regions_list = [vk::PresentRegionKHR::default().rectangles(rects)];
+                present_regions = vk::PresentRegionsKHR::default().regions(&present_regions_list);
+                vk_info.push_next(&mut present_regions)
+            } else {
+                vk_info
+            }
+        } else {
+            vk_info
+        };
+
         let suboptimal = {
             profiling::scope!("vkQueuePresentKHR");
             unsafe { self.functor.queue_present(queue.raw, &vk_info) }.map_err(|error| {
@@ -660,6 +684,19 @@ impl NativeSwapchain {
                 ),
                 features
             );
+        }
+    }
+
+    pub fn set_next_present_rects(&mut self, rects: &[vk::RectLayerKHR]) -> bool {
+        if self
+            .device
+            .enabled_extensions
+            .contains(&khr::incremental_present::NAME)
+        {
+            self.next_present_rects = Some(rects.to_vec());
+            true
+        } else {
+            false
         }
     }
 

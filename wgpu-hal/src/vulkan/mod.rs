@@ -275,6 +275,20 @@ impl Surface {
             .expect("Surface should have a native Vulkan swapchain")
             .set_next_present_time(present_timing);
     }
+
+    /// Sets partial presentation rectangles (`VK_KHR_incremental_present`) for the next present.
+    ///
+    /// Returns `true` if `VK_KHR_incremental_present` is active on the configured swapchain.
+    pub fn set_next_present_rects(&self, rects: &[vk::RectLayerKHR]) -> bool {
+        let mut swapchain = self.swapchain.write();
+        let Some(sc) = swapchain.as_mut() else {
+            return false;
+        };
+        let Some(native) = sc.as_any_mut().downcast_mut::<swapchain::NativeSwapchain>() else {
+            return false;
+        };
+        native.set_next_present_rects(rects)
+    }
 }
 
 #[derive(Debug)]
